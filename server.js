@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const bcrypt = require('bcrypt');
 require('dotenv').config();
 
 const logger = require('./data/logger');
@@ -16,10 +17,31 @@ const Statistics = require('./data/statistics');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Middleware
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// ========== إنشاء حساب الأدمن تلقائياً عند بدء التشغيل ==========
+async function initializeAdmin() {
+  try {
+    const result = await db.query(`SELECT id FROM members WHERE email = $1`, ['ts@gmail.com']);
+    if (result.rows.length === 0) {
+      const hash = await bcrypt.hash('ts', 12);
+      await db.query(
+        `INSERT INTO members (full_name, email, password_hash, is_admin) VALUES ($1, $2, $3, $4)`,
+        ['TS Admin', 'ts@gmail.com', hash, true]
+      );
+      logger.success('تم إنشاء حساب الأدمن: ts@gmail.com / ts');
+    } else {
+      // تحديث كلمة المرور دائماً لضمان التوافق
+      const hash = await bcrypt.hash('ts', 12);
+      await db.query(`UPDATE members SET password_hash = $1 WHERE email = $2`, [hash, 'ts@gmail.com']);
+      logger.success('تم التأكد من حساب الأدمن');
+    }
+  } catch (err) {
+    logger.error('خطأ في تهيئة الأدمن: ' + err.message);
+  }
+}
 
 // ========== API Routes ==========
 
@@ -28,6 +50,7 @@ app.post('/api/auth/register', async (req, res) => {
   try {
     const { fullName, email, password } = req.body;
     if (!fullName || !email || !password) return res.status(400).json({ error: 'جميع الحقول مطلوبة' });
+    if (password.length < 6) return res.status(400).json({ error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' });
     const user = await Members.register(fullName, email, password);
     res.json({ success: true, user });
   } catch (err) {
@@ -51,7 +74,7 @@ app.post('/api/auth/login', async (req, res) => {
 app.get('/api/members/:id', async (req, res) => {
   try {
     const user = await Members.getById(req.params.id);
-    user ? res.json(user) : res.status(404).json({ error: 'المستخدم غير موجود' });
+    user ? res.json(user) : res.status(404).json({ error: 'غير موجود' });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -233,11 +256,12 @@ app.post('/api/reviews', async (req, res) => {
 
 // SPA Fallback
 app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
 // Start Server
-app.listen(PORT, () => {
-  logger.success(`🚀 TS Store يعمل على المنفذ ${PORT}`);
-  logger.info(`🔗 http://localhost:${PORT}`);
+app.listen(PORT, async () => {
+  logger.success(`TS Store يعمل على المنفذ ${PORT}`);
+  logger.info(`http://localhost:${PORT}`);
+  await initializeAdmin();
 });
